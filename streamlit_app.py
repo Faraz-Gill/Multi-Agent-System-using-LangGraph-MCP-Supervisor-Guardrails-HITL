@@ -32,9 +32,9 @@ def _init_state():
 _init_state()
 
 
-# ==========================================
+
 # API HELPERS
-# ==========================================
+
 def start_travel_plan(message: str, thread_id: str | None) -> dict:
     payload = {"message": message}
     if thread_id:
@@ -103,9 +103,9 @@ def _extract_error(exc: Exception) -> str:
     return str(exc)
 
 
-# ==========================================
+
 # SIDEBAR
-# ==========================================
+
 with st.sidebar:
     st.title("✈️ TripMate AI")
     st.caption("Multi-Agent Planner with Human Approval")
@@ -115,7 +115,7 @@ with st.sidebar:
         f":green[`{st.session_state.thread_id or 'Not started yet'}`]"
     )
 
-    # FIX: reflect the submitting state too
+    # reflect the submitting state too
     if st.session_state.submitting:
         status = ":blue[🔵 Working...]"
     elif st.session_state.pending_approval:
@@ -152,10 +152,10 @@ with st.sidebar:
     )
 
 
-# ==========================================
+
 # MAIN HEADER & HISTORY
-# ==========================================
-st.title("✈️ TripMate AI MultiAgent System")
+
+st.title("✈️ TripMate AI MultiAgent System LangGraph, MCP, HITL, Guardrails")
 st.write(
     "Describe your trip. TripMate will research options, draft an itinerary, "
     "and pause for your approval before generating the final plan."
@@ -176,12 +176,12 @@ with example_col1:
         st.rerun()
 with example_col2:
     if st.button(
-        "Plan a 7-day trip to Turkey from Pakistan",
+        "Plan a 7-day Honeymoon trip to Maldives from Pakistan",
         use_container_width=True,
         disabled=st.session_state.pending_approval or st.session_state.submitting,
     ):
         st.session_state.example_prompt = (
-            "Plan a 7-day trip to Turkey from Pakistan. Include flight options, "
+            "Plan a 7-day Honeymoon trip to Maldives from Pakistan. Include flight options, "
             "hotel recommendations, a day-by-day itinerary, weather, and an estimated budget."
         )
         st.rerun()
@@ -193,9 +193,9 @@ for msg in st.session_state.messages:
             _render_specialist_tabs(msg["meta"])
 
 
-# ==========================================
+
 # HUMAN-IN-THE-LOOP APPROVAL PANEL
-# ==========================================
+
 if st.session_state.pending_approval and st.session_state.draft_payload:
     draft = st.session_state.draft_payload
     active_thread = draft.get("thread_id") or st.session_state.thread_id
@@ -317,10 +317,9 @@ if st.session_state.pending_approval and st.session_state.draft_payload:
                 st.rerun()
 
 
-# ==========================================
+
 # INPUT RESOLUTION (example prompt OR chat input)
-# ==========================================
-# FIX: consume example_prompt so the example buttons actually trigger a request
+# consume example_prompt so the example buttons actually trigger a request
 prompt = None
 if st.session_state.example_prompt:
     prompt = st.session_state.example_prompt
