@@ -111,17 +111,17 @@ async def travel_planner(request_data: TravelRequest):
                 thread_id=request_data.thread_id,
             )
 
-        print("\n====================================")
-        print("TRIPMATE FASTAPI RESPONSE DEBUG")
-        print("====================================")
-        print("\nFLIGHT RESULTS:\n", result.get("flight_results"))
-        print("\nHOTEL RESULTS:\n", result.get("hotel_results"))
-        print("\nWEATHER RESULTS:\n", result.get("weather_results"))
-        print("\nBUDGET RESULTS:\n", result.get("budget_results"))
-        print("\nITINERARY:\n", result.get("itinerary"))
-        print("\nREQUIRES APPROVAL:\n", result.get("requires_approval"))
-        print("\nLLM CALLS:\n", result.get("llm_calls"))
-        print("====================================\n")
+        # print("\n====================================")
+        # print("TRIPMATE FASTAPI RESPONSE DEBUG")
+        # print("====================================")
+        # print("\nFLIGHT RESULTS:\n", result.get("flight_results"))
+        # print("\nHOTEL RESULTS:\n", result.get("hotel_results"))
+        # print("\nWEATHER RESULTS:\n", result.get("weather_results"))
+        # print("\nBUDGET RESULTS:\n", result.get("budget_results"))
+        # print("\nITINERARY:\n", result.get("itinerary"))
+        # print("\nREQUIRES APPROVAL:\n", result.get("requires_approval"))
+        # print("\nLLM CALLS:\n", result.get("llm_calls"))
+        # print("====================================\n")
 
         logfire.info(
             "Travel plan generated successfully",

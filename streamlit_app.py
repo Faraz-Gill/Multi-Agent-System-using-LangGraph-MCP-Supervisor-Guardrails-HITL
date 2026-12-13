@@ -12,9 +12,9 @@ st.set_page_config(
 )
 
 
-# ==========================================
+
 # SESSION STATE INITIALIZATION
-# ==========================================
+
 def _init_state():
     defaults = {
         "thread_id": None,
@@ -22,7 +22,7 @@ def _init_state():
         "pending_approval": False,
         "draft_payload": None,
         "submitting": False,
-        "example_prompt": None,  # <-- FIX: initialize so it's always defined
+        "example_prompt": None,  
     }
     for key, value in defaults.items():
         if key not in st.session_state:
