@@ -166,7 +166,7 @@ st.markdown("### Try an example trip")
 example_col1, example_col2 = st.columns(2)
 with example_col1:
     if st.button(
-        "Plan a 7-day trip to Japan from Pakistan under 8 lakh, include Weather  ",
+        "Plan a 7-day trip to Japan from Pakistan under 8 lakh, include Weather",
         use_container_width=True,
         disabled=st.session_state.pending_approval or st.session_state.submitting,
     ):
@@ -177,7 +177,7 @@ with example_col1:
         st.rerun()
 with example_col2:
     if st.button(
-        "Plan a 7-day HoneyMoon trip to Maldives from Pakistan, include flight, hotels, weather",
+        "Plan a 7-day HoneyMoon trip to Maldives from Pakistan",
         use_container_width=True,
         disabled=st.session_state.pending_approval or st.session_state.submitting,
     ):
@@ -329,7 +329,7 @@ else:
     prompt = st.chat_input(
         "Approve or revise the draft above first..."
         if st.session_state.pending_approval
-        else "Where would you like to travel? (e.g., 20 days Umrah trip to Saudi under 5 lakh, including flights, hotels, budget, day to day itinerary, weather and estimated budget)",
+        else "Where would you like to travel? (e.g., 20 days Umrah trip to Saudi under 5 lakh)",
         disabled=st.session_state.pending_approval or st.session_state.submitting,
     )
 
