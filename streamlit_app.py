@@ -329,7 +329,7 @@ else:
     prompt = st.chat_input(
         "Approve or revise the draft above first..."
         if st.session_state.pending_approval
-        else "Where would you like to travel? (e.g., 4 days in Lisbon from Berlin, budget €900)",
+        else "Where would you like to travel? (e.g., 20 days Umrah trip to Saudi from Pakistan under 5 lakh)",
         disabled=st.session_state.pending_approval or st.session_state.submitting,
     )
 
