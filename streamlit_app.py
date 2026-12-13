@@ -1,10 +1,8 @@
-
-
 import os
 import requests
 import streamlit as st
 
-API_BASE_URL = os.getenv("BACKEND_API_URL", "https://tripmate-ai-backend-wqc7.onrender.com/").rstrip("/")
+API_BASE_URL = os.getenv("BACKEND_API_URL", "http://127.0.0.1:8000").rstrip("/")
 API_TIMEOUT = 180
 
 st.set_page_config(
@@ -14,9 +12,9 @@ st.set_page_config(
 )
 
 
-
+# ==========================================
 # SESSION STATE INITIALIZATION
-
+# ==========================================
 def _init_state():
     defaults = {
         "thread_id": None,
@@ -34,9 +32,9 @@ def _init_state():
 _init_state()
 
 
-
+# ==========================================
 # API HELPERS
-
+# ==========================================
 def start_travel_plan(message: str, thread_id: str | None) -> dict:
     payload = {"message": message}
     if thread_id:
@@ -105,9 +103,9 @@ def _extract_error(exc: Exception) -> str:
     return str(exc)
 
 
-
+# ==========================================
 # SIDEBAR
-
+# ==========================================
 with st.sidebar:
     st.title("✈️ TripMate AI")
     st.caption("Multi-Agent Planner with Human Approval")
@@ -154,8 +152,9 @@ with st.sidebar:
     )
 
 
+# ==========================================
 # MAIN HEADER & HISTORY
-
+# ==========================================
 st.title("✈️ TripMate AI MultiAgent System")
 st.write(
     "Describe your trip. TripMate will research options, draft an itinerary, "
@@ -166,7 +165,7 @@ st.markdown("### Try an example trip")
 example_col1, example_col2 = st.columns(2)
 with example_col1:
     if st.button(
-        "Plan a 7-day trip to Japan from Pakistan under 8 lakh, include Weather",
+        "Plan a 7-day trip to Japan from Pakistan",
         use_container_width=True,
         disabled=st.session_state.pending_approval or st.session_state.submitting,
     ):
@@ -177,7 +176,7 @@ with example_col1:
         st.rerun()
 with example_col2:
     if st.button(
-        "Plan a 7-day HoneyMoon trip to Maldives from Pakistan",
+        "Plan a 7-day trip to Turkey from Pakistan",
         use_container_width=True,
         disabled=st.session_state.pending_approval or st.session_state.submitting,
     ):
@@ -194,9 +193,9 @@ for msg in st.session_state.messages:
             _render_specialist_tabs(msg["meta"])
 
 
-
+# ==========================================
 # HUMAN-IN-THE-LOOP APPROVAL PANEL
-
+# ==========================================
 if st.session_state.pending_approval and st.session_state.draft_payload:
     draft = st.session_state.draft_payload
     active_thread = draft.get("thread_id") or st.session_state.thread_id
@@ -318,9 +317,10 @@ if st.session_state.pending_approval and st.session_state.draft_payload:
                 st.rerun()
 
 
-
+# ==========================================
 # INPUT RESOLUTION (example prompt OR chat input)
-
+# ==========================================
+# FIX: consume example_prompt so the example buttons actually trigger a request
 prompt = None
 if st.session_state.example_prompt:
     prompt = st.session_state.example_prompt
@@ -329,7 +329,7 @@ else:
     prompt = st.chat_input(
         "Approve or revise the draft above first..."
         if st.session_state.pending_approval
-        else "Where would you like to travel? (e.g., 20 days Umrah trip to Saudi under 5 lakh)",
+        else "Where would you like to travel? (e.g., 4 days in Lisbon from Berlin, budget €900)",
         disabled=st.session_state.pending_approval or st.session_state.submitting,
     )
 
