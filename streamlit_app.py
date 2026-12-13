@@ -2,7 +2,7 @@ import os
 import requests
 import streamlit as st
 
-API_BASE_URL = os.getenv("BACKEND_API_URL", "http://127.0.0.1:8000").rstrip("/")
+API_BASE_URL = os.getenv("BACKEND_API_URL", "https://tripmate-ai-backend-wqc7.onrender.com/").rstrip("/")
 API_TIMEOUT = 180
 
 st.set_page_config(
