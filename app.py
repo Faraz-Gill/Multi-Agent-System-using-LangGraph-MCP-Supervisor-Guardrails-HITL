@@ -192,10 +192,11 @@ async def resume_travel_planner(request_data: TravelResumeRequest):
 
 @app.get("/health")
 async def health_check():
-    return {
-        "status": "ok",
-        "message": "TripMate AI API is running",
-    }
+    with logfire.span("Health Endpoint"):
+        return {
+            "status": "ok",
+            "message": "TripMate AI API is running",
+        }
 
 
 
@@ -204,11 +205,14 @@ async def health_check():
 
 @app.get("/logfire-test")
 async def logfire_test():
-    logfire.info("TripMate AI Logfire test successful")
-    return {
-        "status": "success",
-        "message": "Logfire test event sent",
-    }
+
+    with logfire.span("Logfire test"):
+        logfire.info("TripMate AI Logfire test successful")
+
+        return {
+            "status": "success",
+            "message": "Logfire test event sent",
+        }
 
 
 
