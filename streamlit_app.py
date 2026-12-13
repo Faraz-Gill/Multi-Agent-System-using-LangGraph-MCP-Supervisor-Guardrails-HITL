@@ -1,463 +1,371 @@
-import streamlit as st
-import requests
-import uuid
 
-# ==========================================
-# PAGE CONFIGURATION
-# ==========================================
+
+import os
+import requests
+import streamlit as st
+
+API_BASE_URL = os.getenv("BACKEND_API_URL", "https://tripmate-ai-backend-wqc7.onrender.com/").rstrip("/")
+API_TIMEOUT = 180
 
 st.set_page_config(
-    page_title="TripMate AI - Multi-Agent Travel Planner",
+    page_title="TripMate AI — Travel Planner",
     page_icon="✈️",
-    layout="wide"
+    layout="wide",
 )
 
-# ==========================================
-# API CONFIGURATION
-# ==========================================
-
-API_URL = "https://tripmate-ai-backend-wqc7.onrender.com/api/travel"
-APPROVAL_API_URL = API_URL.replace("/api/travel", "/api/travel/approval")
-
-# ==========================================
-# SESSION STATE
-# ==========================================
-
-defaults = {
-    "thread_id": f"user_{uuid.uuid4().hex}",
-    "messages": [],
-    "trip_data": None,
-    "pending_approval": False,
-    "approval_processed": False,
-    "show_feedback": False,
-    "pending_message": None,
-}
-
-for key, value in defaults.items():
-    if key not in st.session_state:
-        st.session_state[key] = value
 
 
-# ==========================================
-# HELPER FUNCTIONS
-# ==========================================
+# SESSION STATE INITIALIZATION
 
-def new_trip():
-    st.session_state.thread_id = f"user_{uuid.uuid4().hex}"
+def _init_state():
+    defaults = {
+        "thread_id": None,
+        "messages": [],  # list of {"role": "user" | "assistant", "content": str, "meta": dict}
+        "pending_approval": False,
+        "draft_payload": None,
+        "submitting": False,
+        "example_prompt": None,  # <-- FIX: initialize so it's always defined
+    }
+    for key, value in defaults.items():
+        if key not in st.session_state:
+            st.session_state[key] = value
+
+
+_init_state()
+
+
+
+# API HELPERS
+
+def start_travel_plan(message: str, thread_id: str | None) -> dict:
+    payload = {"message": message}
+    if thread_id:
+        payload["thread_id"] = thread_id
+
+    resp = requests.post(
+        f"{API_BASE_URL}/api/travel",
+        json=payload,
+        timeout=API_TIMEOUT,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def resume_travel_plan(thread_id: str, approved: bool, feedback: str = "") -> dict:
+    resp = requests.post(
+        f"{API_BASE_URL}/api/travel/resume",
+        json={
+            "thread_id": thread_id,
+            "approved": approved,
+            "feedback": feedback,
+        },
+        timeout=API_TIMEOUT,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _render_specialist_tabs(data: dict):
+    """Show optional specialist outputs when available."""
+    has_any = any(
+        bool(data.get(k))
+        for k in ("flight_results", "hotel_results", "weather_results", "budget_results")
+    )
+    if not has_any:
+        return
+
+    with st.expander("Specialist Agent Details", expanded=False):
+        tabs = st.tabs(["Flights", "Hotels", "Weather", "Budget"])
+        with tabs[0]:
+            st.markdown(data.get("flight_results") or "_No flight details returned._")
+        with tabs[1]:
+            st.markdown(data.get("hotel_results") or "_No hotel details returned._")
+        with tabs[2]:
+            st.markdown(data.get("weather_results") or "_No weather details returned._")
+        with tabs[3]:
+            st.markdown(data.get("budget_results") or "_No budget details returned._")
+
+
+def _reset_session():
+    st.session_state.thread_id = None
     st.session_state.messages = []
-    st.session_state.trip_data = None
     st.session_state.pending_approval = False
-    st.session_state.approval_processed = False
-    st.session_state.show_feedback = False
-    st.session_state.pending_message = None
-    st.session_state.pop("revision_feedback", None)
+    st.session_state.draft_payload = None
+    st.session_state.submitting = False
+    st.session_state.example_prompt = None
 
 
-def save_message(role, content):
-    st.session_state.messages.append({
-        "role": role,
-        "content": content
-    })
+def _extract_error(exc: Exception) -> str:
+    """Return a useful error string, preferring the backend's response body."""
+    if isinstance(exc, requests.HTTPError) and exc.response is not None:
+        try:
+            return f"HTTP {exc.response.status_code}: {exc.response.text}"
+        except Exception:
+            return f"HTTP {exc.response.status_code}"
+    return str(exc)
 
 
-def is_awaiting_approval(data: dict | None) -> bool:
-    """Determine whether the workflow is paused waiting for human approval."""
-    if not data or st.session_state.approval_processed:
-        return False
-    if st.session_state.pending_approval or data.get("interrupted", False):
-        return True
-    # Fallback check if backend returned a draft itinerary awaiting approval
-    if data.get("itinerary") and data.get("approved") is None:
-        return True
-    return False
 
-
-# ==========================================
-# TRAVEL REQUEST
-# ==========================================
-
-def process_travel_request(prompt):
-    try:
-        with st.spinner("✈️ TripMate AI is planning your journey..."):
-            response = requests.post(
-                API_URL,
-                json={
-                    "message": prompt,
-                    "thread_id": st.session_state.thread_id
-                },
-                timeout=300
-            )
-            response.raise_for_status()
-            data = response.json()
-
-            if not data.get("success", False):
-                st.error("Unable to generate your travel plan.")
-                return
-
-            st.session_state.trip_data = data
-            st.session_state.approval_processed = False
-            st.session_state.show_feedback = False
-
-            awaiting = bool(
-                data.get("interrupted", False)
-                or (data.get("itinerary") and data.get("approved") is None)
-            )
-            st.session_state.pending_approval = awaiting
-
-            if awaiting:
-                draft_preview = data.get("itinerary") or data.get("answer", "")
-                assistant_msg = (
-                    "📝 **Draft Itinerary Generated — Awaiting Your Approval**\n\n"
-                    f"{draft_preview}\n\n"
-                    "---\n"
-                    "👉 Use the **Approve Itinerary** or **Request Revision** buttons below to finalize your plan."
-                )
-            else:
-                assistant_msg = data.get(
-                    "answer",
-                    "Your travel plan has been generated."
-                )
-
-            save_message("assistant", assistant_msg)
-            st.rerun()
-
-    except requests.exceptions.ConnectionError:
-        st.error("Cannot connect to FastAPI backend.")
-    except requests.exceptions.Timeout:
-        st.error("Request timed out. Please try again.")
-    except requests.exceptions.HTTPError as e:
-        st.error(f"API Error: {e.response.text}")
-    except Exception as e:
-        st.error(f"Something went wrong: {str(e)}")
-
-
-# ==========================================
-# HUMAN APPROVAL
-# ==========================================
-
-def submit_approval(approved: bool, feedback: str = ""):
-    try:
-        with st.spinner("⏳ Finalizing your travel plan..."):
-            response = requests.post(
-                APPROVAL_API_URL,
-                json={
-                    "thread_id": st.session_state.thread_id,
-                    "approved": approved,
-                    "feedback": feedback
-                },
-                timeout=300
-            )
-            response.raise_for_status()
-            data = response.json()
-
-            if not data.get("success", False):
-                st.error("Unable to process approval.")
-                return
-
-            st.session_state.trip_data = data
-            st.session_state.pending_approval = data.get("interrupted", False)
-            st.session_state.approval_processed = True
-            st.session_state.show_feedback = False
-            st.session_state.pop("revision_feedback", None)
-
-            status_badge = "✅ **Itinerary Approved!**" if approved else "🔄 **Itinerary Revised!**"
-            final_answer = data.get("answer", "Travel plan updated.")
-
-            save_message(
-                "assistant",
-                f"{status_badge}\n\n{final_answer}"
-            )
-            st.rerun()
-
-    except requests.exceptions.ConnectionError:
-        st.error("Cannot connect to approval API.")
-    except requests.exceptions.Timeout:
-        st.error("Approval request timed out.")
-    except requests.exceptions.HTTPError as e:
-        st.error(f"Approval API Error: {e.response.text}")
-    except Exception as e:
-        st.error(f"Approval failed: {str(e)}")
-
-
-# ==========================================
-# REUSABLE APPROVAL WIDGET
-# ==========================================
-
-def render_approval_panel(data: dict, key_prefix: str = "main"):
-    with st.container(border=True):
-        st.subheader("👤 Human-in-the-Loop Approval Required")
-        st.warning(
-            data.get(
-                "approval_request",
-                "Your draft itinerary is ready for review. Approve it to generate the final polished travel plan, or request revisions."
-            )
-        )
-
-        col1, col2 = st.columns(2)
-
-        with col1:
-            if st.button(
-                "✅ Approve Itinerary",
-                type="primary",
-                use_container_width=True,
-                key=f"{key_prefix}_approve_btn"
-            ):
-                submit_approval(approved=True)
-
-        with col2:
-            if st.button(
-                "🔄 Request Revision",
-                use_container_width=True,
-                key=f"{key_prefix}_revise_toggle_btn"
-            ):
-                st.session_state.show_feedback = not st.session_state.show_feedback
-                st.rerun()
-
-        if st.session_state.show_feedback:
-            st.divider()
-            feedback = st.text_area(
-                "📝 What would you like to change?",
-                placeholder=(
-                    "Example: Reduce hotel expenses, include more sightseeing "
-                    "places, and suggest budget-friendly restaurants."
-                ),
-                key=f"{key_prefix}_revision_feedback"
-            )
-
-            if st.button(
-                "🚀 Submit Revision & Finalize",
-                type="primary",
-                use_container_width=True,
-                key=f"{key_prefix}_submit_revision_btn"
-            ):
-                if not feedback.strip():
-                    st.warning("Please enter your revision instructions first.")
-                else:
-                    submit_approval(approved=False, feedback=feedback.strip())
-
-
-# ==========================================
 # SIDEBAR
-# ==========================================
 
 with st.sidebar:
     st.title("✈️ TripMate AI")
-    st.caption("Multi-Agent Travel Planning Assistant")
+    st.caption("Multi-Agent Planner with Human Approval")
 
-    if st.button("➕ New Trip", use_container_width=True):
-        new_trip()
-        st.rerun()
-
-    st.divider()
-
-    st.caption("CURRENT THREAD ID")
-    st.code(st.session_state.thread_id)
-
-    if st.session_state.trip_data:
-        st.caption("WORKFLOW STATUS")
-        if is_awaiting_approval(st.session_state.trip_data):
-            st.warning("⏸️ Awaiting Approval")
-        elif st.session_state.approval_processed:
-            st.success("✅ Approved & Finalized")
-        else:
-            st.info("ℹ️ Completed")
-
-    st.divider()
-
-    st.subheader("⚙️ Powered By")
-    st.write("🧠 LangGraph")
-    st.write("🔗 LangChain")
-    st.write("📊 LangSmith")
-    st.write("🔥 Logfire")
-    st.write("⚡ Groq")
-    st.write("🔎 Tavily MCP")
-    st.write("✈️ AviationStack")
-    st.write("🌤️ OpenWeather")
-    st.write("🐘 PostgreSQL")
-
-
-# ==========================================
-# MAIN HEADER
-# ==========================================
-
-st.title("✈️ TripMate AI")
-st.caption(
-    "Your AI-powered multi-agent travel planner. "
-    "Plan trips, explore flights, find hotels, "
-    "analyze budgets and generate personalized itineraries."
-)
-st.divider()
-
-
-# ==========================================
-# WELCOME SCREEN
-# ==========================================
-
-if not st.session_state.messages:
-    st.subheader("🌍 Where would you like to travel?")
-    st.write(
-        "Choose a popular destination below or "
-        "enter your own travel requirements."
+    st.markdown(
+        f"### :blue[🧵 Active Thread:] "
+        f":green[`{st.session_state.thread_id or 'Not started yet'}`]"
     )
 
-    suggestions = [
-        "🇯🇵 Plan a 7-day trip to Japan from Pakistan.",
-        "🇲🇾 Plan a 7-day budget trip to Malaysia from Pakistan.",
-        "🇹🇷 Plan a 10-day trip to Istanbul, Turkey from Pakistan.",
-        "🇦🇪 Plan a 5-day trip to Dubai from Pakistan.",
-        "🇲🇻 Plan a honeymoon trip to Maldives from Pakistan.",
-        "🇸🇦 Plan a 20-day Umrah trip to Saudi Arabia from Pakistan.",
-        "🇬🇧 Plan a 7-day trip to London from Pakistan.",
-        "🇹🇭 Plan a 6-day vacation to Thailand from Pakistan."
-    ]
+    # FIX: reflect the submitting state too
+    if st.session_state.submitting:
+        status = ":blue[🔵 Working...]"
+    elif st.session_state.pending_approval:
+        status = ":orange[🟡 Awaiting Approval]"
+    else:
+        status = ":green[🟢 Ready]"
+    st.markdown(f"### :blue[📌 Status:] {status}")
 
-    st.markdown("### ✈️ Popular Travel Destinations")
-    cols = st.columns(2)
+    if st.button(
+        "🔄 New Trip / Reset",
+        use_container_width=True,
+        disabled=st.session_state.submitting,
+        type="primary",
+    ):
+        _reset_session()
+        st.rerun()
 
-    for i, suggestion in enumerate(suggestions):
-        with cols[i % 2]:
-            if st.button(
-                suggestion,
-                key=f"destination_{i}",
-                use_container_width=True
-            ):
-                st.session_state.pending_message = suggestion
+    st.markdown("---")
+    st.markdown("## :blue[🌩️ Powered By]")
+
+    st.markdown("- 💹 LangGraph")
+    st.markdown("- ❄️ LangSmith")
+    st.markdown("- ⚡ Groq")
+    st.markdown("- Ⓜ️ MCP")  # FIX: removed duplicate entry
+    st.markdown("- 🔒 Guardrails")
+    st.markdown("- 👱 HITL")
+    st.markdown("- 🔥 Logfire")
+
+    st.text_input(
+        "Backend URL",
+        value=API_BASE_URL,
+        disabled=True,
+        help="Set BACKEND_API_URL environment variable to change.",
+    )
+
+
+# MAIN HEADER & HISTORY
+
+st.title("✈️ TripMate AI MultiAgent System")
+st.write(
+    "Describe your trip. TripMate will research options, draft an itinerary, "
+    "and pause for your approval before generating the final plan."
+)
+
+st.markdown("### Try an example trip")
+example_col1, example_col2 = st.columns(2)
+with example_col1:
+    if st.button(
+        "Plan a 7-day trip to Japan from Pakistan under 8 lakh, include Weather  ",
+        use_container_width=True,
+        disabled=st.session_state.pending_approval or st.session_state.submitting,
+    ):
+        st.session_state.example_prompt = (
+            "Plan a 7-day trip to Japan from Pakistan. Include flight options, "
+            "hotel recommendations, a day-by-day itinerary, weather, and an estimated budget."
+        )
+        st.rerun()
+with example_col2:
+    if st.button(
+        "Plan a 7-day HoneyMoon trip to Maldives from Pakistan, include flight, hotels, weather",
+        use_container_width=True,
+        disabled=st.session_state.pending_approval or st.session_state.submitting,
+    ):
+        st.session_state.example_prompt = (
+            "Plan a 7-day trip to Turkey from Pakistan. Include flight options, "
+            "hotel recommendations, a day-by-day itinerary, weather, and an estimated budget."
+        )
+        st.rerun()
+
+for msg in st.session_state.messages:
+    with st.chat_message(msg["role"]):
+        st.markdown(msg["content"])
+        if msg["role"] == "assistant" and msg.get("meta"):
+            _render_specialist_tabs(msg["meta"])
+
+
+
+# HUMAN-IN-THE-LOOP APPROVAL PANEL
+
+if st.session_state.pending_approval and st.session_state.draft_payload:
+    draft = st.session_state.draft_payload
+    active_thread = draft.get("thread_id") or st.session_state.thread_id
+
+    st.divider()
+    st.subheader("Human Review Required")
+    st.info(
+        draft.get("approval_request")
+        or "Please review the draft itinerary below. Approve it to finalize or enter feedback to revise."
+    )
+
+    draft_text = draft.get("itinerary") or draft.get("answer") or ""
+    st.markdown("### Draft Itinerary")
+    st.markdown(draft_text)
+    _render_specialist_tabs(draft)
+
+    feedback_text = st.text_area(
+        "Revision Feedback (required only if requesting changes)",
+        key=f"feedback_input_{active_thread}",
+        placeholder=(
+            "Example: Make Day 2 more budget-friendly, swap morning museums for "
+            "walking tours, and keep hotel near central station."
+        ),
+        height=100,
+        disabled=st.session_state.submitting,
+    )
+
+    col_approve, col_revise = st.columns(2)
+
+    with col_approve:
+        approve_clicked = st.button(
+            "✅ Approve Plan",
+            type="primary",
+            use_container_width=True,
+            disabled=st.session_state.submitting,
+        )
+
+    with col_revise:
+        revise_clicked = st.button(
+            "✏️ Request Revision",
+            use_container_width=True,
+            disabled=st.session_state.submitting,
+        )
+
+    if approve_clicked:
+        if not active_thread:
+            st.error("Missing thread_id. Cannot resume workflow.")
+        else:
+            st.session_state.submitting = True
+            try:
+                with st.spinner("Approving itinerary and generating final plan..."):
+                    final_data = resume_travel_plan(
+                        thread_id=active_thread,
+                        approved=True,
+                        feedback="",
+                    )
+
+                st.session_state.thread_id = final_data.get("thread_id", active_thread)
+                st.session_state.pending_approval = bool(
+                    final_data.get("requires_approval", False)
+                )
+                st.session_state.draft_payload = (
+                    final_data if st.session_state.pending_approval else None
+                )
+                st.session_state.messages.append(
+                    {
+                        "role": "assistant",
+                        "content": final_data.get("answer", ""),
+                        "meta": final_data,
+                    }
+                )
+            except Exception as exc:
+                st.error(f"Approval failed: {_extract_error(exc)}")
+            finally:
+                st.session_state.submitting = False
+                st.rerun()
+
+    if revise_clicked:
+        cleaned_feedback = (feedback_text or "").strip()
+        if not active_thread:
+            st.error("Missing thread_id. Cannot resume workflow.")
+        elif not cleaned_feedback:
+            st.warning("Please enter revision feedback before requesting changes.")
+        else:
+            st.session_state.submitting = True
+            try:
+                with st.spinner("Applying your feedback and revising the plan..."):
+                    revised_data = resume_travel_plan(
+                        thread_id=active_thread,
+                        approved=False,
+                        feedback=cleaned_feedback,
+                    )
+
+                st.session_state.thread_id = revised_data.get("thread_id", active_thread)
+                st.session_state.pending_approval = bool(
+                    revised_data.get("requires_approval", False)
+                )
+                st.session_state.draft_payload = (
+                    revised_data if st.session_state.pending_approval else None
+                )
+                st.session_state.messages.append(
+                    {
+                        "role": "user",
+                        "content": f"**Revision requested:** {cleaned_feedback}",
+                        "meta": {},
+                    }
+                )
+                st.session_state.messages.append(
+                    {
+                        "role": "assistant",
+                        "content": revised_data.get("answer", ""),
+                        "meta": revised_data,
+                    }
+                )
+            except Exception as exc:
+                st.error(f"Revision failed: {_extract_error(exc)}")
+            finally:
+                st.session_state.submitting = False
                 st.rerun()
 
 
-# ==========================================
-# CHAT HISTORY
-# ==========================================
 
-for message in st.session_state.messages:
-    with st.chat_message(message["role"]):
-        st.markdown(message["content"])
+# INPUT RESOLUTION (example prompt OR chat input)
 
+prompt = None
+if st.session_state.example_prompt:
+    prompt = st.session_state.example_prompt
+    st.session_state.example_prompt = None
+else:
+    prompt = st.chat_input(
+        "Approve or revise the draft above first..."
+        if st.session_state.pending_approval
+        else "Where would you like to travel? (e.g., 20 days Umrah trip to Saudi under 5 lakh, including flights, hotels, budget, day to day itinerary, weather and estimated budget)",
+        disabled=st.session_state.pending_approval or st.session_state.submitting,
+    )
 
-# ==========================================
-# CHAT INPUT
-# ==========================================
+if prompt and prompt.strip():
+    user_msg = prompt.strip()
+    st.session_state.submitting = True
+    st.session_state.messages.append({"role": "user", "content": user_msg, "meta": {}})
 
-awaiting_now = is_awaiting_approval(st.session_state.trip_data)
+    try:
+        with st.spinner("Planning your trip and preparing a draft..."):
+            data = start_travel_plan(
+                message=user_msg,
+                thread_id=st.session_state.thread_id,
+            )
 
-user_input = st.chat_input(
-    "Approve or revise the draft itinerary below before starting a new message..."
-    if awaiting_now
-    else "Where would you like to travel?",
-    disabled=awaiting_now
-)
+        st.session_state.thread_id = data.get("thread_id")
+        requires_approval = bool(data.get("requires_approval", False))
+        st.session_state.pending_approval = requires_approval
+        st.session_state.draft_payload = data if requires_approval else None
 
-pending_message = st.session_state.pop("pending_message", None)
-
-
-# ==========================================
-# PROCESS USER MESSAGE
-# ==========================================
-
-if user_input or pending_message:
-    prompt = user_input or pending_message
-    save_message("user", prompt)
-
-    with st.chat_message("user"):
-        st.markdown(prompt)
-
-    process_travel_request(prompt)
-
-
-# ==========================================
-# TRAVEL DASHBOARD & APPROVAL CONTROLS
-# ==========================================
-
-if st.session_state.trip_data:
-    data = st.session_state.trip_data
-    st.divider()
-
-    # 1. Show Approval Panel prominently at the TOP when interrupted
-    if is_awaiting_approval(data):
-        render_approval_panel(data, key_prefix="top")
-        st.divider()
-    elif st.session_state.approval_processed:
-        st.success("🎉 Your itinerary review has been processed and finalized!")
-
-    st.header("🌍 Travel Planning Dashboard")
-
-    # ======================================
-    # STATUS METRICS
-    # ======================================
-
-    col1, col2, col3, col4 = st.columns(4)
-
-    col1.metric("✈️ Flights", "Available" if data.get("flight_results") else "N/A")
-    col2.metric("🏨 Hotels", "Available" if data.get("hotel_results") else "N/A")
-    col3.metric("🌤️ Weather", "Available" if data.get("weather_results") else "N/A")
-    col4.metric("💰 Budget", "Available" if data.get("budget_results") else "N/A")
-
-    # ======================================
-    # TABS
-    # ======================================
-
-    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
-        "📋 Trip Summary",
-        "✈️ Flights",
-        "🏨 Hotels",
-        "🌤️ Weather",
-        "💰 Budget",
-        "🗺️ Itinerary"
-    ])
-
-    with tab1:
-        st.subheader("📋 Trip Summary")
-        st.markdown(data.get("answer", "No summary available."))
-        st.write("**Thread ID:**")
-        st.code(st.session_state.thread_id)
-        st.write(f"**LLM Calls:** {data.get('llm_calls', 0)}")
-
-    with tab2:
-        st.subheader("✈️ Flight Information")
-        if data.get("flight_results"):
-            st.markdown(data["flight_results"])
-        else:
-            st.info("Flight information is not available.")
-
-    with tab3:
-        st.subheader("🏨 Hotel Suggestions")
-        if data.get("hotel_results"):
-            st.markdown(data["hotel_results"])
-        else:
-            st.info("Hotel information is not available.")
-
-    with tab4:
-        st.subheader("🌤️ Weather Information")
-        if data.get("weather_results"):
-            st.markdown(data["weather_results"])
-        else:
-            st.info("Weather information is not available.")
-
-    with tab5:
-        st.subheader("💰 Budget Analysis")
-        if data.get("budget_results"):
-            st.markdown(data["budget_results"])
-        else:
-            st.info("Budget information is not available.")
-
-    with tab6:
-        st.subheader("🗺️ Travel Itinerary")
-        if data.get("itinerary"):
-            st.markdown(data["itinerary"])
-        else:
-            st.info("No itinerary available.")
-
-        if is_awaiting_approval(data):
-            st.divider()
-            render_approval_panel(data, key_prefix="tab")
-
-
-# ==========================================
-# FOOTER
-# ==========================================
-
-st.divider()
-st.caption(
-    "✈️ TripMate AI | Multi-Agent Travel Planner "
-    "Powered by LangGraph, MCP, Groq and PostgreSQL"
-)
+        if not requires_approval:
+            st.session_state.messages.append(
+                {
+                    "role": "assistant",
+                    "content": data.get("answer", ""),
+                    "meta": data,
+                }
+            )
+    except Exception as exc:
+        st.session_state.messages.append(
+            {
+                "role": "assistant",
+                "content": f"Request failed: {_extract_error(exc)}",
+                "meta": {},
+            }
+        )
+    finally:
+        st.session_state.submitting = False
+        st.rerun()

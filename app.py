@@ -1,328 +1,224 @@
-
 import traceback
 import uvicorn
 import logfire
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
-from typing import Optional
-from concurrent.futures import ThreadPoolExecutor
+from pydantic import BaseModel
 
-from starlette.concurrency import run_in_threadpool
+from backend.backend import run_travel_agent, resume_travel_agent
 
-from backend.backend import (
-    run_travel_agent,
-    travel_graph,
-)
+import nest_asyncio
 
-# ==========================================
+nest_asyncio.apply()
+
+
+
 # FASTAPI APPLICATION
-# ==========================================
+
 
 app = FastAPI(
     title="TripMate AI",
     description="LangGraph Multi-Agent Travel Planner API",
-    version="2.0.0"
+    version="1.0.0",
 )
 
 
-# ==========================================
 # LOGFIRE CONFIGURATION
-# ==========================================
 
-# Logfire is configured in backend.py.
-# Avoid configuring it again here.
+
+logfire.configure(
+    service_name="tripmate-ai-backend",
+    environment="production",
+)
+
+logfire.instrument_system_metrics()
 logfire.instrument_fastapi(app)
 
 
-# ==========================================
-# REQUEST MODELS
-# ==========================================
+
+# REQUEST & RESPONSE MODELS
+
 
 class TravelRequest(BaseModel):
-    message: str = Field(..., min_length=1)
-    thread_id: Optional[str] = None
+    message: str
+    thread_id: str | None = None
 
 
-class ApprovalRequest(BaseModel):
+class TravelResumeRequest(BaseModel):
     thread_id: str
     approved: bool
-    feedback: Optional[str] = ""
+    feedback: str = ""
 
-
-# ==========================================
-# RESPONSE MODEL
-# ==========================================
 
 class TravelResponse(BaseModel):
     success: bool
     thread_id: str
-    answer: str = ""
-    flight_results: str = ""
-    hotel_results: str = ""
-    weather_results: str = ""
-    budget_results: str = ""
-    itinerary: str = ""
+    answer: str
+    flight_results: str
+    hotel_results: str
+    weather_results: str
+    itinerary: str
+    llm_calls: int
+    requires_approval: bool = False
     approval_request: str = ""
-    approved: Optional[bool] = None
-    human_feedback: str = ""
-    llm_calls: int = 0
-    interrupted: bool = False
+    budget_results: str = ""
 
 
-# ==========================================
-# HELPER: EXTRACT GRAPH RESPONSE
-# ==========================================
+def _build_travel_response(result: dict) -> TravelResponse:
+    weather_results = result.get("weather_results", "")
 
-def extract_graph_response(result, thread_id):
+    if not weather_results:
+        print("WARNING: WEATHER RESULTS ARE EMPTY!")
+    else:
+        print("SUCCESS: WEATHER RESULTS RECEIVED!")
 
-    messages = result.get("messages", [])
-
-    answer = ""
-
-    if messages:
-        answer = str(messages[-1].content)
-
-    return {
-        "success": True,
-        "thread_id": thread_id,
-        "answer": answer,
-        "flight_results": result.get("flight_results", ""),
-        "hotel_results": result.get("hotel_results", ""),
-        "weather_results": result.get("weather_results", ""),
-        "budget_results": result.get("budget_results", ""),
-        "itinerary": result.get("itinerary", ""),
-        "approval_request": result.get("approval_request", ""),
-        "approved": result.get("approved"),
-        "human_feedback": result.get("human_feedback", ""),
-        "llm_calls": result.get("llm_calls", 0),
-        "interrupted": bool(result.get("__interrupt__", []))
-    }
+    return TravelResponse(
+        success=True,
+        thread_id=result["thread_id"],
+        answer=result["answer"],
+        flight_results=result.get("flight_results", ""),
+        hotel_results=result.get("hotel_results", ""),
+        weather_results=weather_results,
+        itinerary=result.get("itinerary", ""),
+        llm_calls=result.get("llm_calls", 0),
+        requires_approval=bool(result.get("requires_approval", False)),
+        approval_request=result.get("approval_request", ""),
+        budget_results=result.get("budget_results", ""),
+    )
 
 
-# ==========================================
+
 # MAIN TRAVEL ENDPOINT
-# ==========================================
 
-@app.post(
-    "/api/travel",
-    response_model=TravelResponse
-)
 
+@app.post("/api/travel", response_model=TravelResponse)
 async def travel_planner(request_data: TravelRequest):
-
     try:
-
         user_message = request_data.message.strip()
 
         if not user_message:
             raise HTTPException(
                 status_code=400,
-                detail="Message cannot be empty."
+                detail="Message cannot be empty.",
             )
 
         with logfire.span(
             "TripMate Travel Agent Execution",
-            thread_id=request_data.thread_id
+            thread_id=request_data.thread_id,
         ):
-
-            result = await run_in_threadpool(
-                run_travel_agent,
+            result = run_travel_agent(
                 user_input=user_message,
-                thread_id=request_data.thread_id
+                thread_id=request_data.thread_id,
             )
 
-        # ==================================
-        # DEBUG RESULTS
-        # ==================================
-
-        print("\n========== TRIPMATE RESULTS ==========")
-
-        print("FLIGHTS:", result.get("flight_results"))
-        print("HOTELS:", result.get("hotel_results"))
-        print("WEATHER:", result.get("weather_results"))
-        print("BUDGET:", result.get("budget_results"))
-        print("ITINERARY:", result.get("itinerary"))
-        print("ANSWER:", result.get("answer"))
-        print("LLM CALLS:", result.get("llm_calls"))
-
-        print("=====================================\n")
-
-        # ==================================
-        # LOG SUCCESS
-        # ==================================
+        print("\n====================================")
+        print("TRIPMATE FASTAPI RESPONSE DEBUG")
+        print("====================================")
+        print("\nFLIGHT RESULTS:\n", result.get("flight_results"))
+        print("\nHOTEL RESULTS:\n", result.get("hotel_results"))
+        print("\nWEATHER RESULTS:\n", result.get("weather_results"))
+        print("\nBUDGET RESULTS:\n", result.get("budget_results"))
+        print("\nITINERARY:\n", result.get("itinerary"))
+        print("\nREQUIRES APPROVAL:\n", result.get("requires_approval"))
+        print("\nLLM CALLS:\n", result.get("llm_calls"))
+        print("====================================\n")
 
         logfire.info(
             "Travel plan generated successfully",
             thread_id=result["thread_id"],
-            llm_calls=result.get("llm_calls", 0),
-            weather_available=bool(
-                result.get("weather_results")
-            ),
-            interrupted=bool(
-                result.get("interrupted")
-            )
+            llm_calls=result["llm_calls"],
+            weather_available=bool(result.get("weather_results", "")),
+            requires_approval=bool(result.get("requires_approval", False)),
         )
 
-        return extract_graph_response(
-            result,
-            result["thread_id"]
-        )
+        return _build_travel_response(result)
 
     except HTTPException:
         raise
 
     except Exception as e:
-
-        logfire.exception(
-            "Travel planning failed"
-        )
-
+        logfire.exception("Travel planning failed")
         print("\nTRAVEL PLANNING ERROR:", repr(e))
         traceback.print_exc()
-
-        raise HTTPException(
-            status_code=500,
-            detail=str(e)
-        )
+        raise HTTPException(status_code=500, detail=str(e))
 
 
-# ==========================================
-# HUMAN APPROVAL ENDPOINT
-# ==========================================
 
-@app.post("/api/travel/approval")
+# RESUME ENDPOINT (HITL APPROVAL)
 
-async def approve_travel_plan(
-    request_data: ApprovalRequest
-):
 
+@app.post("/api/travel/resume", response_model=TravelResponse)
+async def resume_travel_planner(request_data: TravelResumeRequest):
     try:
-
-        thread_id = request_data.thread_id
-
-        config = {
-            "configurable": {
-                "thread_id": thread_id
-            }
-        }
-
-        # ==================================
-        # CHECK INTERRUPTED WORKFLOW
-        # ==================================
-
-        snapshot = await run_in_threadpool(
-            travel_graph.get_state,
-            config
-        )
-
-        if not snapshot.tasks:
+        thread_id = request_data.thread_id.strip()
+        if not thread_id:
             raise HTTPException(
                 status_code=400,
-                detail="No pending travel approval found."
+                detail="thread_id cannot be empty.",
             )
 
-        if not any(
-            task.interrupts for task in snapshot.tasks
+        with logfire.span(
+            "TripMate Travel Agent Resume",
+            thread_id=thread_id,
+            approved=request_data.approved,
         ):
-            raise HTTPException(
-                status_code=400,
-                detail="The workflow is not waiting for approval."
+            result = resume_travel_agent(
+                thread_id=thread_id,
+                approved=request_data.approved,
+                feedback=request_data.feedback,
             )
-
-        # ==================================
-        # RESUME LANGGRAPH WORKFLOW
-        # ==================================
-
-        from langgraph.types import Command
-
-        review_data = {
-            "approved": request_data.approved,
-            "feedback": request_data.feedback or ""
-        }
-
-        result = await run_in_threadpool(
-            travel_graph.invoke,
-            Command(resume=review_data),
-            config
-        )
-
-        # ==================================
-        # RETURN FINAL RESULT
-        # ==================================
-
-        response = extract_graph_response(
-            result,
-            thread_id
-        )
 
         logfire.info(
-            "Human approval processed",
-            thread_id=thread_id,
-            approved=request_data.approved
+            "Travel plan resumed successfully",
+            thread_id=result["thread_id"],
+            llm_calls=result["llm_calls"],
         )
 
-        return response
+        return _build_travel_response(result)
 
     except HTTPException:
         raise
 
     except Exception as e:
-
-        logfire.exception(
-            "Human approval processing failed"
-        )
-
-        print("\nAPPROVAL ERROR:", repr(e))
+        logfire.exception("Travel plan resume failed")
+        print("\nTRAVEL RESUME ERROR:", repr(e))
         traceback.print_exc()
-
-        raise HTTPException(
-            status_code=500,
-            detail=str(e)
-        )
+        raise HTTPException(status_code=500, detail=str(e))
 
 
-# ==========================================
+
 # HEALTH CHECK
-# ==========================================
+
 
 @app.get("/health")
-
 async def health_check():
-
     return {
         "status": "ok",
-        "message": "TripMate AI API is running"
+        "message": "TripMate AI API is running",
     }
 
 
-# ==========================================
+
 # LOGFIRE TEST
-# ==========================================
+
 
 @app.get("/logfire-test")
-
 async def logfire_test():
-
-    logfire.info(
-        "TripMate AI Logfire test successful"
-    )
-
+    logfire.info("TripMate AI Logfire test successful")
     return {
         "status": "success",
-        "message": "Logfire test event sent"
+        "message": "Logfire test event sent",
     }
 
 
-# ==========================================
+
 # RUN SERVER
-# ==========================================
+
 
 if __name__ == "__main__":
-
     uvicorn.run(
         "app:app",
-        host="0.0.0.1",
+        host="127.0.0.1",
         port=8000,
-        reload=True
+        reload=True,
     )
